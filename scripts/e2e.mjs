@@ -313,7 +313,7 @@ async function securityHeadersArm() {
 try {
   await waitForHealth()
   await securityHeadersArm()
-  const admin =(await j('POST', '/api/auth/admin', { pin: '123456' })).body.token
+  const admin = (await j('POST', '/api/auth/admin', { pin: '123456' })).body.token
   const created = await j('POST', '/api/events', { name: 'E2E', date: '2026-10-03', matCount: 1, teams: [{ name: 'A', color: 'red' }, { name: 'B', color: 'blue' }] }, admin)
   assert(created.status === 201, 'event created')
   const eventId = created.body.event.id
