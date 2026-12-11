@@ -1,10 +1,13 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Hono } from 'hono'
+import { secureHeaders } from 'hono/secure-headers'
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { createApp } from './app.js'
 import { autoMigrates, createDb, initDb, migrateDb, getOrCreateSecret, dbUrlFromEnv } from './db/client.js'
 import { validateAdminPin } from './auth/pin.js'
+import { errorJson } from './auth/middleware.js'
 import { rosterFromEnv } from './roster/config.js'
 import { lanIp } from './lib/lanIp.js'
 import { loadDotEnv } from './lib/env.js'
@@ -13,6 +16,21 @@ loadDotEnv(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.en
 
 const port = Number(process.env.PORT ?? 8422)
 const adminPin = validateAdminPin(process.env.ADMIN_PIN)
+
+const securityHeaders = secureHeaders({
+  xContentTypeOptions: 'nosniff',
+  referrerPolicy: 'strict-origin-when-cross-origin',
+  contentSecurityPolicy: { frameAncestors: ["'none'"] },
+  xFrameOptions: 'DENY',
+  crossOriginResourcePolicy: false,
+  crossOriginOpenerPolicy: false,
+  originAgentCluster: false,
+  strictTransportSecurity: false,
+  xDnsPrefetchControl: false,
+  xDownloadOptions: false,
+  xPermittedCrossDomainPolicies: false,
+  xXssProtection: false,
+})
 
 const main = async () => {
   const dbOpts = dbUrlFromEnv(process.env)
@@ -30,7 +48,12 @@ const main = async () => {
   app.use('*', serveStatic({ root: './public' }))
   app.use('*', serveStatic({ root: './public', rewriteRequestPath: () => '/index.html' }))
 
-  serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => console.log(`duals on http://${lanIp()}:${port}`))
+  const lan = new Hono()
+  lan.use('*', securityHeaders)
+  lan.route('/', app)
+  lan.notFound(c => errorJson(c, 404, 'not_found', 'not found'))
+
+  serve({ fetch: lan.fetch, port, hostname: '0.0.0.0' }, () => console.log(`duals on http://${lanIp()}:${port}`))
 }
 
 void main()
