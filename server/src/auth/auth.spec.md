@@ -30,17 +30,17 @@ The admin PIN, the mat code, the signed tokens and the per-IP rate limit.
   checklist: encrypted-storage dismissed: the server never stores a token; the client holds it
   checklist: key-rotation-compatibility dismissed: one HMAC secret per database, and nothing encrypted is retained
   checklist: separation-of-duties dismissed: no approval policy exists on a token
-- the limiter: checkLimit refuses a key that passed its failure budget in one scope.
-  over: ten PIN failures then an eleventh attempt, twenty bind failures then the next attempt, ten certify failures then the next beside the pin and bind scopes of the same key, fifty attempts with no recorded failure, a window older than one hour, one key in two scopes, and two keys in one scope; the PIN, bind and certify routes behind a proxy, each spent from one forwarded IP to a 429 and then served to another; and a LAN PIN route that keys eleven attempts with eleven forwarded headers on the connection
+- the limiter: verifySecret refuses a key that spent its failure budget in one scope, and a matching secret spends nothing.
+  over: ten wrong PINs then the right one, twenty wrong mat codes then the right one, ten wrong certify PINs then the right one beside the pin and bind scopes of the same key, fifty right PINs then nine typos then the right PIN then a tenth typo then the right PIN, a spent window tried at its half hour, at its last millisecond and at the hour, a refund that races the attempt opening the next window, and two keys in one scope; the PIN, bind and certify routes behind a proxy, each spent from one forwarded IP to a 429 and then served to another; and a LAN PIN route that keys eleven attempts with eleven forwarded headers on the connection
   via: a PIN or mat code check is rate limited per IP
-  because: checkLimit reads the failure count per scope and key from the database and refuses past ten pin, twenty bind or ten certify failures in one hour, because a six digit PIN falls to a guess loop and Vercel functions share no memory; each route keys the limiter on clientIp, which trusts a forwarded header only behind a proxy, and answers 429 rate_limited even to the right secret once the budget is spent
-  refuted: the certify scope allows a thousand failures instead of ten -> the test a PIN or mat code check is rate limited per IP went red, 2 of 9 (2026-10-24)
+  because: verifySecret counts every attempt per scope and key in the database before it compares and refuses past ten pin, twenty bind or ten certify attempts in one hour, because a six digit PIN falls to a guess loop and Vercel functions share no memory; it refunds an attempt whose secret matched, so the count holds failures and attempts still in flight, an honest director who signs in all day never reaches it, and the right PIN after nine typos still opens; a refund names the window that counted it, so it never frees a slot in a later window; the window runs one hour from its first attempt and a refused attempt does not extend it; each route keys the limiter on clientIp, which trusts a forwarded header only behind a proxy, and answers 429 rate_limited even to the right secret once the budget is spent
+  refuted: verifySecret keeps the count of an attempt whose secret matched instead of refunding it -> the test a PIN or mat code check is rate limited per IP went red, 1 of 9 (2026-12-10)
   kinds: budget
-  checklist: bounded-admission dismissed: the limit counts failures in a window, not active work
+  checklist: bounded-admission declared as counted before compared
   checklist: fair-admission dismissed: no queue exists; a refused attempt gets a retry time and ends
   checklist: rate-budget declared as the limiter
   checklist: memory-budget dismissed: the count lives in one database row per scope and key
-  checklist: execution-budget dismissed: a check is one select and runs no steps to count
+  checklist: execution-budget dismissed: a check is one upsert, one comparison and at most one refund, and runs no steps to count
   checklist: circuit-breaker-policy dismissed: no dependency is called through a breaker
 - bearer through the middleware: A bearer is verified only by the auth middleware.
   protects: verifyToken
@@ -55,3 +55,28 @@ The admin PIN, the mat code, the signed tokens and the per-IP rate limit.
   checklist: encrypted-storage dismissed: nothing is persisted at this chokepoint
   checklist: key-rotation-compatibility dismissed: nothing encrypted is retained
   checklist: separation-of-duties dismissed: no approval policy exists here
+- counted before compared: No more attempts than the budget reach the secret comparison in one window, however many arrive at once.
+  over: two hundred wrong secrets at once on one key in each of the pin, bind and certify scopes, and three hundred parallel wrong PINs or mat codes on each of the PIN, bind and certify routes from one forwarded IP, then the right secret
+  via: concurrent attempts past the budget never reach the comparison
+  because: verifySecret counts the attempt with one insert on conflict update that restarts an expired window and returns the new count, and compares only when that count is within the budget; a select followed by a separate write let every request of a parallel burst read a count under the budget, so a few hundred requests to /api/auth/admin on Vercel guessed the PIN in rounds of a few hundred instead of ten
+  refuted: admitAttempt decides on a select read before the write instead of the count the upsert returns -> the test concurrent attempts past the budget never reach the comparison went red, 2 of 2, with 200 of 200 and 300 of 300 attempts compared (2026-12-10)
+  kinds: budget
+  checklist: bounded-admission declared as counted before compared
+  checklist: fair-admission dismissed: no queue exists; an attempt past the budget is refused at once and ends
+  checklist: rate-budget declared as the limiter
+  checklist: memory-budget dismissed: the count lives in one database row per scope and key
+  checklist: execution-budget dismissed: the admission is one statement and runs no steps to count
+  checklist: circuit-breaker-policy dismissed: no dependency is called through a breaker
+- secrets through the limiter: A PIN or mat code is compared only by verifySecret, after the limiter counts the attempt.
+  protects: pinMatches
+  chokepoint: verifySecret
+  from: anywhere
+  because: a route that called pinMatches itself would compare a secret the limiter never counted, and a guess loop would run unbounded there; verifySecret is the one place that counts, compares and refunds, for the PIN check, the mat bind, certify, unlock and delete
+  crossing: internet -> admin
+  kinds: credential
+  checklist: capability-authorization declared as admin only
+  checklist: revalidated-permission dismissed: every PIN entry is counted and compared again; nothing is cached
+  checklist: message-authenticity declared as signed tokens
+  checklist: encrypted-storage dismissed: the PIN lives in env and the mat code in the event row; the limiter stores a count, never a secret
+  checklist: key-rotation-compatibility dismissed: a changed PIN or mat code applies at the next comparison and nothing encrypted is retained
+  checklist: separation-of-duties dismissed: one admin role holds every setup action and no approval policy exists

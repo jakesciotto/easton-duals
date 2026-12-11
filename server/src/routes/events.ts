@@ -8,8 +8,8 @@ import { auditLog, events, teams, athletes, rulesets, mats, matches, rosterCandi
 import { validate } from '../lib/validate.js'
 import { lanIp } from '../lib/lanIp.js'
 import { clientIp, errorJson, requireAdmin } from '../auth/middleware.js'
-import { checkLimit, recordFailure } from '../auth/dbRateLimit.js'
-import { pinMatches, randomMatCode } from '../auth/pin.js'
+import { verifySecret } from '../auth/dbRateLimit.js'
+import { randomMatCode } from '../auth/pin.js'
 import { advanceMat, startEvent } from '../match/mats.js'
 import { MatchStateError, bumpVersion, endedAtByMatch } from '../match/events.js'
 import { recordAudit, HISTORY_LIMIT } from '../audit/log.js'
@@ -271,15 +271,13 @@ const unlockBody = pinBody.extend({ reason: z.string().trim().min(1).max(CORRECT
 
 async function withPin(c: Context<Env>, pin: string): Promise<Response | null> {
   const ctx = c.get('ctx')
-  const ip = clientIp(c)
-  const limit = await checkLimit(ctx.db, 'certify', ip, Date.now())
-  if (!limit.allowed) {
-    const minutes = Math.max(1, Math.ceil(limit.retryAfterSec / 60))
+  const check = await verifySecret(ctx.db, 'certify', clientIp(c), Date.now(), pin, ctx.adminPin)
+  if (check.outcome === 'limited') {
+    const minutes = Math.max(1, Math.ceil(check.retryAfterSec / 60))
     return errorJson(c, 429, 'rate_limited', `Too many attempts. Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`)
   }
-  if (pinMatches(pin, ctx.adminPin)) return null
-  await recordFailure(ctx.db, 'certify', ip, Date.now())
-  return errorJson(c, 401, 'bad_pin', 'wrong PIN')
+  if (check.outcome === 'mismatch') return errorJson(c, 401, 'bad_pin', 'wrong PIN')
+  return null
 }
 
 eventRoutes.post('/events/:eventId/certify', requireAdmin, validate('json', pinBody), async c => {

@@ -5,6 +5,8 @@ All notable changes to Easton Duals. The format follows Keep a Changelog; versio
 ## [Unreleased]
 
 ### Security
+- The PIN and mat code limiter counts every attempt in one atomic upsert before the secret is compared, and refunds the attempt when the secret matched. A read followed by a separate write let a parallel burst on Vercel read a count under the budget, so a few hundred requests at once all reached the comparison and the admin PIN and mat codes could be guessed in rounds. The budgets (ten PIN, twenty mat code, ten certify failures per IP per hour) are unchanged, and a correct PIN never spends one. `verifySecret` is now the only caller of `pinMatches`. The mat bind looks up the event and mat before it counts, so an unknown event or mat answers 404 and spends nothing. No migration.
+- Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`: on Vercel from `vercel.json`, on the LAN entry through Hono's `secureHeaders`.
 - `@hono/node-server` moves from 1.19.17 to 2.1.6. This closes GHSA-rmxm-3fg6-px4f (medium): `serveStatic` decoded the request path twice, so a request could pass a middleware on static paths. Only 2.1.3 and later fix it. The LAN entry is the only user of `serveStatic`, and no middleware guards its static paths.
 
 ### Changed
