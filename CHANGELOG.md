@@ -4,6 +4,8 @@ All notable changes to Easton Duals. The format follows Keep a Changelog; versio
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-12-10
+
 ### Security
 - The PIN and mat code limiter counts every attempt in one atomic upsert before the secret is compared, and refunds the attempt when the secret matched. A read followed by a separate write let a parallel burst on Vercel read a count under the budget, so a few hundred requests at once all reached the comparison and the admin PIN and mat codes could be guessed in rounds. The budgets (ten PIN, twenty mat code, ten certify failures per IP per hour) are unchanged, and a correct PIN never spends one. `verifySecret` is now the only caller of `pinMatches`. The mat bind looks up the event and mat before it counts, so an unknown event or mat answers 404 and spends nothing. No migration.
 - Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`: on Vercel from `vercel.json`, on the LAN entry through Hono's `secureHeaders`.
@@ -12,6 +14,8 @@ All notable changes to Easton Duals. The format follows Keep a Changelog; versio
 ### Changed
 - 2.0 removes `@hono/node-server/vercel`. `api/index.ts` now builds the handler with `getRequestListener(app.fetch)` from `@hono/node-server`, which is the whole body of the removed adapter, so the Vercel function behaves as before.
 - On the LAN entry, `serveStatic` 2.x serves only GET and HEAD, rejects a path that still holds `%` after decoding, and answers 400 to a raw backslash. The built SPA holds no such file names.
+- hono 4.13.24, react-router 7.18.7, ws 8.23.1 and seven more lockfile moves clear every open advisory; one development-scope override moves minimatch under `@ts-morph/common` to 11.
+- Each GitHub Action references a full commit SHA, and each workflow token defaults to `contents: read`.
 
 ## [0.19.2] - 2026-10-26
 
