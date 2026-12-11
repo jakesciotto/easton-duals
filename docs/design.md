@@ -36,6 +36,14 @@ entry (`server/src/index.ts`) runs the same app on a file database for a gym box
 internet. Every screen polls a snapshot keyed by the event's `version`; a write bumps the
 version inside its transaction. No sockets, no server timers: the clock expires lazily on read.
 
+Every response carries four security headers: `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin`, `Content-Security-Policy: frame-ancestors 'none'` and
+`X-Frame-Options: DENY`. Vercel sets them from the `headers` block of `vercel.json`, for the static console and the
+function alike. The LAN entry sets the same four through Hono's `secureHeaders` on a wrapper app around `createApp`,
+with every other header that middleware defaults to turned off; the e2e checks them on a page, the SPA fallback, an
+api route and the api 404. No page may be framed, the console's own origin included. The CSP carries only
+`frame-ancestors`, because a fuller policy has no test that proves the console still loads under it.
+
 Auth: an admin PIN (six digits) mints a token for the console; a mat code binds a tablet to
 one mat and its token dies when another tablet takes the mat over. Public boards need no token.
 
@@ -221,7 +229,12 @@ Dropped 0.37 claims:
 a 24 hour life. Each event gets a mat code so parents at the tables never see the admin PIN; a
 tablet's token dies when another tablet takes the mat over (`bind_epoch`). Board and snapshot
 routes are open. The rate limit is ten PIN failures, twenty mat code failures or ten certify failures per hour
-per IP, stored in the database because Vercel functions share no memory. The client must not clear the admin token on any
+per IP, stored in the database because Vercel functions share no memory. Every PIN and mat code comparison goes
+through `verifySecret`, which counts the attempt in one upsert before it compares and refunds the attempt when the
+secret matched. A read followed by a separate write (before 2026-12-10) let a parallel burst read a count under the
+budget, so a few hundred requests at once all reached the comparison. A refund rather than a reset on success keeps
+earlier failures on the count: a reset would let anyone who knows one event's mat code clear the bind count and guess
+another event's code without end. The client must not clear the admin token on any
 401: a mistyped PIN on delete, certify or unlock once sent the desk back to the PIN gate.
 
 ### Routes

@@ -293,8 +293,26 @@ async function formatArm(admin) {
   assert(removed.status === 204, 'the format event deletes with the PIN')
 }
 
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'content-security-policy': "frame-ancestors 'none'",
+  'x-frame-options': 'DENY',
+}
+
+async function securityHeadersArm() {
+  for (const p of ['/', '/board/1', '/api/health', '/api/missing']) {
+    const res = await fetch(base + p)
+    await res.arrayBuffer()
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+      assert(res.headers.get(name) === value, `${p} sends ${name}: ${value}, got ${res.headers.get(name)}`)
+    }
+  }
+}
+
 try {
   await waitForHealth()
+  await securityHeadersArm()
   const admin = (await j('POST', '/api/auth/admin', { pin: '123456' })).body.token
   const created = await j('POST', '/api/events', { name: 'E2E', date: '2026-10-03', matCount: 1, teams: [{ name: 'A', color: 'red' }, { name: 'B', color: 'blue' }] }, admin)
   assert(created.status === 201, 'event created')
