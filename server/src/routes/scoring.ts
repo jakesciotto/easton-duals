@@ -6,8 +6,7 @@ import type { Env } from '../context.js'
 import { events, mats, matches, athletes, type MatchRow } from '../db/schema.js'
 import { validate } from '../lib/validate.js'
 import { clientIp, errorJson, requireAdmin, requireMatOrAdmin } from '../auth/middleware.js'
-import { checkLimit, recordFailure } from '../auth/dbRateLimit.js'
-import { pinMatches } from '../auth/pin.js'
+import { verifySecret } from '../auth/dbRateLimit.js'
 import { signToken, tokenExpiry } from '../auth/tokens.js'
 import { appendMatchEvent, endMatch, extendClock, undoLastMatchEvent, loadMatch, latestEndedAt, bumpVersion, MatchStateError, SeqConflict } from '../match/events.js'
 import { advanceMat, releaseIdleMats, reopenMatch, skipMatch } from '../match/mats.js'
@@ -61,19 +60,15 @@ async function seqConflict(c: Context<Env>, matchId: number, err: SeqConflict) {
 
 scoringRoutes.post('/events/:eventId/mats/:matId/bind', validate('json', z.object({ code: z.string().regex(/^\d{4}$/), takeOver: z.boolean().optional() })), async c => {
   const ctx = c.get('ctx')
-  const ip = clientIp(c)
-  const limit = await checkLimit(ctx.db, 'bind', ip, Date.now())
-  if (!limit.allowed) return errorJson(c, 429, 'rate_limited', 'too many attempts; wait a minute')
   const eventId = Number(c.req.param('eventId'))
   const matId = Number(c.req.param('matId'))
   const ev = await ctx.db.select().from(events).where(eq(events.id, eventId)).get()
   const mat = await ctx.db.select().from(mats).where(and(eq(mats.id, matId), eq(mats.eventId, eventId))).get()
   if (!ev || !mat) return errorJson(c, 404, 'not_found', 'event or mat not found')
   const body = c.req.valid('json')
-  if (!pinMatches(body.code, ev.matCode)) {
-    await recordFailure(ctx.db, 'bind', ip, Date.now())
-    return errorJson(c, 401, 'bad_code', 'wrong mat code')
-  }
+  const check = await verifySecret(ctx.db, 'bind', clientIp(c), Date.now(), body.code, ev.matCode)
+  if (check.outcome === 'limited') return errorJson(c, 429, 'rate_limited', 'too many attempts; wait a minute')
+  if (check.outcome === 'mismatch') return errorJson(c, 401, 'bad_code', 'wrong mat code')
   await assertNotCertified(ctx.db, eventId)
   if (ev.mode === 'entry') {
     return errorJson(c, 409, 'desk_mode',
