@@ -32,6 +32,6 @@
   },
   "devDependencies": {
     "@posthog/coherence": "^1.8.0",
-    "vite": "^8.2.0"
+    "vite": "^8.4.4"
   }
 }
